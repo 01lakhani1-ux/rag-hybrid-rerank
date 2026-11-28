@@ -21,6 +21,44 @@ reranker = CrossEncoder(rh.RERANK_MODEL)
 index = rh.HybridIndex(rh.chunk_documents(rh.load_documents()), embedder)
 
 
+# ------------------------------------------------------------ reading uploaded files
+def read_uploaded(path):
+    """Return the text of an uploaded .txt / .md / .pdf file."""
+    if path.lower().endswith(".pdf"):
+        from pypdf import PdfReader
+        return "\n".join((page.extract_text() or "") for page in PdfReader(path).pages)
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        return f.read()
+
+
+def file_path(f):
+    return f if isinstance(f, str) else getattr(f, "name", str(f))
+
+
+def add_documents(files):
+    """Upload: read and chunk new documents, then rebuild the BM25 + dense indexes."""
+    global index
+    if not files:
+        return "Please choose at least one file."
+    all_chunks = list(index.chunks)
+    added = []
+    for f in files:
+        path = file_path(f)
+        name = os.path.basename(path)
+        text = read_uploaded(path).strip()
+        if not text:
+            added.append(f"- `{name}`: no readable text found")
+            continue
+        new = [{"id": f"{name}#{i}", "source": name, "text": piece}
+               for i, piece in enumerate(rh.chunk_text(text))]
+        all_chunks.extend(new)
+        added.append(f"- `{name}`: {len(new)} chunks added")
+    index = rh.HybridIndex(all_chunks, embedder)
+    return ("### Upload complete\n" + "\n".join(added) +
+            f"\n\nBM25 and dense indexes rebuilt: **{len(all_chunks)} chunks** from "
+            f"**{len({c['source'] for c in all_chunks})} documents**. You can now ask questions about the new file(s).")
+
+
 def ask(question, top_k):
     question = (question or "").strip()
     if not question:
@@ -68,6 +106,11 @@ with gr.Blocks(title="Hybrid RAG with Re-ranking") as demo:
     with gr.Accordion("How the answer was found (retrieval details)", open=False):
         details = gr.Markdown()
 
+    with gr.Accordion("Upload your own documents (.txt, .md, .pdf)", open=False):
+        uploads = gr.File(label="Choose file(s)", file_count="multiple", file_types=[".txt", ".md", ".pdf"])
+        upload_button = gr.Button("Add to knowledge base")
+        upload_status = gr.Markdown()
+
     gr.Examples(
         examples=[
             ["What is the 3-2-1 backup rule?"],
@@ -80,6 +123,7 @@ with gr.Blocks(title="Hybrid RAG with Re-ranking") as demo:
 
     button.click(ask, inputs=[question, top_k], outputs=[answer, details])
     question.submit(ask, inputs=[question, top_k], outputs=[answer, details])
+    upload_button.click(add_documents, inputs=uploads, outputs=upload_status)
 
 
 if __name__ == "__main__":

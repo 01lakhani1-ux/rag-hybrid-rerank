@@ -4,3 +4,4 @@ numpy
 groq>=0.9
 python-dotenv
 gradio
+pypdf
